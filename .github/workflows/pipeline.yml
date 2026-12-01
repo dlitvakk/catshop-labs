@@ -2,7 +2,7 @@ name: pipeline
 
 on:
   push:
-    paths: ["lab-03/**", ".github/workflows/pipeline.yml", ".github/workflows/_build-and-test.yml", ".github/actions/**"]
+    paths: ["lab-03/**", ".github/workflows/pipeline.yml", ".github/workflows/_build-and-test.yml", ".github/workflows/_qa.yml", ".github/actions/**"]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,15 @@ jobs:
       context: lab-03
       image-name: ghcr.io/dlitvakk/catshop-lab-03
       push: false
+
+  qa:
+    needs: publish
+    uses: ./.github/workflows/_qa.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ghcr.io/dlitvakk/catshop-lab-03@${{ needs.publish.outputs.digest }}
 
   report:
     needs: publish
