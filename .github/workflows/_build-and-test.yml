@@ -1,0 +1,69 @@
+name: build-and-test
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version used to run the tests
+        type: string
+        default: "3.12"
+      context:
+        description: Folder with the Dockerfile and the tests
+        type: string
+        required: true
+      image-name:
+        description: Image repository, without a tag
+        type: string
+        required: true
+      push:
+        description: Push the image to the registry
+        type: boolean
+        default: false
+    outputs:
+      digest:
+        description: Digest of the built image (empty when push is false)
+        value: ${{ jobs.build.outputs.digest }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/install-deps
+        with:
+          python-version: ${{ inputs.python-version }}
+          working-directory: ${{ inputs.context }}
+
+      - run: python -m pytest tests -q
+        working-directory: ${{ inputs.context }}
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: ${{ inputs.push }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          push: ${{ inputs.push }}
+          tags: ${{ inputs.image-name }}:${{ github.sha }}
