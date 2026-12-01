@@ -4,6 +4,6 @@ Two runs of the same `pipeline` workflow on the same branch (`lab-03`), with no 
 
 | | run URL | duration |
 |---|---|---|
-| cold (no cache existed) | - | - |
+| cold (no cache existed) | https://github.com/dlitvakk/catshop-labs/actions/runs/46728057280 | 1m 50s |
 | warm (caches restored)  | - | - |
 
