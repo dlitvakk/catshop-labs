@@ -67,3 +67,5 @@ jobs:
           context: ${{ inputs.context }}
           push: ${{ inputs.push }}
           tags: ${{ inputs.image-name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ inputs.context }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.context }}
