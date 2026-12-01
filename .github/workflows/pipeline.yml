@@ -1,0 +1,66 @@
+name: pipeline
+
+on:
+  push:
+    paths: ["lab-03/**", ".github/workflows/pipeline.yml", ".github/workflows/_build-and-test.yml", ".github/workflows/_qa.yml", ".github/actions/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  publish:
+    uses: ./.github/workflows/_build-and-test.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      context: lab-03
+      image-name: ghcr.io/dlitvakk/catshop-lab-03
+      push: true
+
+  compat:
+    uses: ./.github/workflows/_build-and-test.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      python-version: "3.13"
+      context: lab-03
+      image-name: ghcr.io/dlitvakk/catshop-lab-03
+      push: false
+
+  qa:
+    needs: publish
+    uses: ./.github/workflows/_qa.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ghcr.io/dlitvakk/catshop-lab-03@${{ needs.publish.outputs.digest }}
+
+  record:
+    needs: [publish, qa]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write published.txt
+        run: |
+          mkdir out
+          echo "ghcr.io/dlitvakk/catshop-lab-03@${{ needs.publish.outputs.digest }}" > out/published.txt
+          cat out/published.txt
+          { echo '### Published and QA-passed image'; echo; echo '```'; cat out/published.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published
+          path: out/published.txt
+
+  report:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "published ghcr.io/dlitvakk/catshop-lab-03@${{ needs.publish.outputs.digest }}"

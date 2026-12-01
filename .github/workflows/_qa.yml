@@ -1,0 +1,91 @@
+name: qa
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image to test, by digest (registry/name@sha256:...), never a tag
+        type: string
+        required: true
+      base-url:
+        description: Address the suite drives
+        type: string
+        default: http://localhost:8080
+      python-version:
+        description: Python used to run the suite
+        type: string
+        default: "3.12"
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      QA_IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Refuse anything that is not a digest
+        run: |
+          case "$QA_IMAGE" in
+            *@sha256:*) echo "testing $QA_IMAGE" ;;
+            *) echo "::error::image must be a digest (name@sha256:...), got '$QA_IMAGE'"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py${{ inputs.python-version }}-${{ hashFiles('lab-03/requirements*.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py${{ inputs.python-version }}-
+
+      - uses: ./.github/actions/install-deps
+        with:
+          python-version: ${{ inputs.python-version }}
+          working-directory: lab-03
+
+      # the database image is the same bytes every run; keep it as a tarball.
+      # the key hashes the compose file, so changing the image there changes the key
+      - name: Cache the database image
+        id: pg
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/postgres.tar
+          key: postgres-image-${{ runner.os }}-${{ hashFiles('lab-03/qa/compose.qa.yaml') }}
+
+      - name: Load the database image from the cache
+        if: steps.pg.outputs.cache-hit == 'true'
+        run: docker load -i "${{ runner.temp }}/postgres.tar"
+
+      - name: Pull and save the database image (cache miss)
+        if: steps.pg.outputs.cache-hit != 'true'
+        run: |
+          docker pull postgres:16-alpine
+          docker save -o "${{ runner.temp }}/postgres.tar" postgres:16-alpine
+
+      - name: Pull the published image
+        run: docker compose -f lab-03/qa/compose.qa.yaml pull app
+
+      - name: Stand the stack up
+        run: docker compose -f lab-03/qa/compose.qa.yaml up -d --wait
+
+      - name: Run the suite
+        env:
+          QA_BASE_URL: ${{ inputs.base-url }}
+        run: python -m pytest lab-03/qa -q
+
+      - name: Show the stack's logs when something failed
+        if: failure()
+        run: docker compose -f lab-03/qa/compose.qa.yaml logs
+
+      - name: Tear the stack down
+        if: always()
+        run: docker compose -f lab-03/qa/compose.qa.yaml down -v
