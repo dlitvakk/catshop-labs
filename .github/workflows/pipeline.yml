@@ -39,8 +39,6 @@ jobs:
     with:
       image: ghcr.io/dlitvakk/catshop-lab-03@${{ needs.publish.outputs.digest }}
 
-  # the only job that records what was published, and it is reachable only
-  # through qa: no green QA, no published.txt
   record:
     needs: [publish, qa]
     runs-on: ubuntu-latest
