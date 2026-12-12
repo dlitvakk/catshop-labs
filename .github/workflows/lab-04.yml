@@ -27,10 +27,10 @@ on:
   # dispatch it against any branch.
   workflow_dispatch:
     inputs:
-      mode:
-        description: "apply = build it - plan = only say what would change"
+      action:
+        description: "apply = build it - plan = only say what would change - destroy = take it all down"
         type: choice
-        options: [apply, plan]
+        options: [apply, plan, destroy]
         default: apply
 
 permissions:
@@ -52,9 +52,11 @@ jobs:
       # passes an input the called workflow does not define (startup_failure).
       # v1 mints the state credential itself.
 
-      # Empty on a push or a pull request, where `auto` is right. Set only when
-      # you start the run yourself and want to say which.
-      mode: ${{ inputs.mode || 'auto' }}
+      # One dropdown, three exclusive actions. `destroy` runs as a plan with the
+      # grader's destroy step on, so nothing is applied just to be torn down.
+      # On a push or a pull request inputs.action is empty: mode is `auto`, no destroy.
+      mode: ${{ inputs.action == 'destroy' && 'plan' || inputs.action || 'auto' }}
+      destroy: ${{ inputs.action == 'destroy' }}
 
   config:
     name: "section · config"
