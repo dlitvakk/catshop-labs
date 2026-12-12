@@ -1,6 +1,6 @@
 output "url" {
   description = "Where the stack answers."
-  value       = "http://${var.bind_ip}:${var.port}/"
+  value       = var.public_url != "" ? trimsuffix(var.public_url, "/") : "http://${var.bind_ip}:${var.port}"
 }
 
 output "backends" {

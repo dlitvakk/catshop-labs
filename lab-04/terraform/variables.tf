@@ -28,3 +28,9 @@ variable "replicas" {
   description = "How many nginx copies sit behind the proxy."
   default     = 2
 }
+
+variable "public_url" {
+  type        = string
+  description = "Where the stack answers from outside. Set by the pipeline as TF_VAR_public_url; empty means the local bind address."
+  default     = ""
+}
