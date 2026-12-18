@@ -13,6 +13,8 @@ locals {
   prefix           = "${var.name}-${var.env_name}"
   db_password_file = "/run/secrets/db_password"
   digest           = regex("sha256:[0-9a-f]{64}$", var.image)
+  db_password = trimspace(var.db_password)
+  app_secret  = trimspace(var.app_secret)
 }
 
 data "docker_network" "edge" {
@@ -67,7 +69,7 @@ resource "docker_container" "db" {
 
   upload {
     file    = local.db_password_file
-    content = var.db_password
+    content = local.db_password
   }
 
   restart = "unless-stopped"
@@ -90,8 +92,8 @@ resource "docker_container" "app" {
     "CAT_GREETING=${var.cat_greeting}",
     "LOG_LEVEL=${var.log_level}",
     "CATS_PER_PAGE=${var.cats_per_page}",
-    "APP_SECRET=${var.app_secret}",
-    "DATABASE_URL=postgresql://catshop:${var.db_password}@${docker_container.db.name}:5432/catshop",
+    "APP_SECRET=${local.app_secret}",
+    "DATABASE_URL=postgresql://catshop:${local.db_password}@${docker_container.db.name}:5432/catshop",
     "IMAGE_DIGEST=${local.digest}",
     "INSTANCE_ID=${local.prefix}-app-${count.index}",
     "PORT=8080",
@@ -127,6 +129,10 @@ resource "docker_container" "proxy" {
     content = templatefile("${path.module}/proxy.conf.tftpl", {
       backends = docker_container.app[*].name
     })
+  }
+
+  lifecycle {
+    replace_triggered_by = [docker_container.app]
   }
 
   restart = "unless-stopped"
