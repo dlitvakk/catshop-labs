@@ -1,0 +1,6 @@
+# Terraform state holds every attribute of every resource in plaintext,
+# including the passwords. It is never committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
