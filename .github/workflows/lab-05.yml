@@ -1,0 +1,187 @@
+name: lab 5
+
+on:
+  push:
+    branches: [main]
+    paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
+  pull_request:
+    paths: ["lab-05/**", ".github/workflows/lab-05.yml"]
+  workflow_dispatch:
+    inputs:
+      clear_space:
+        description: "remove EVERY container in my space first (lab 4 still holds the port)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/catshop-lab-05
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: lab-05/app
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  resolve:
+    needs: build
+    runs-on: ubuntu-24.04
+    outputs:
+      image: ${{ steps.pin.outputs.image }}
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: pin
+        env:
+          BUILT: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          echo "$BUILT" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "::error::not a digest: '$BUILT'"; exit 1; }
+          docker manifest inspect "$IMAGE@$BUILT" > /dev/null    # it really is in the registry
+          echo "image=$IMAGE@$BUILT" >> "$GITHUB_OUTPUT"          # <- the digest is decided on this line
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$IMAGE@$BUILT\`" >> "$GITHUB_STEP_SUMMARY"
+
+  edge:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write      
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with: { signer: "https://grizik.tech" }
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-edge
+
+      - name: Clear the space
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.clear_space }}
+        run: docker ps -aq | xargs -r docker rm -f
+
+      - run: |
+          terraform -chdir=lab-05/edge init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+      - name: Plan (pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: terraform -chdir=lab-05/edge plan -no-color -input=false
+      - name: Apply
+        if: ${{ github.event_name != 'pull_request' }}
+        run: terraform -chdir=lab-05/edge apply -no-color -input=false -auto-approve
+
+  integration:
+    needs: [resolve, edge]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      deployments: write    
+    environment:
+      name: integration
+      url: ${{ steps.out.outputs.url }}
+    steps: &deploy
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_wrapper: false }
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with: { signer: "https://grizik.tech" }
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-${{ github.job }}
+
+      - run: |
+          terraform -chdir=lab-05/envs/${{ github.job }} init -no-color -reconfigure \
+            -backend-config="address=${{ steps.state.outputs.address }}" \
+            -backend-config="lock_address=${{ steps.state.outputs.lock_address }}" \
+            -backend-config="unlock_address=${{ steps.state.outputs.lock_address }}"
+
+      - name: Plan (pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: terraform -chdir=lab-05/envs/${{ github.job }} plan -no-color -input=false
+        env: &tfvars
+          TF_VAR_image:          ${{ needs.resolve.outputs.image }}
+          TF_VAR_registry_user:  ${{ github.actor }}
+          TF_VAR_registry_token: ${{ secrets.GITHUB_TOKEN }}
+          TF_VAR_db_password:    ${{ secrets.DB_PASSWORD }}
+          TF_VAR_app_secret:     ${{ secrets.APP_SECRET }}
+          TF_VAR_cat_greeting:   ${{ vars.CAT_GREETING }}
+      - name: Apply
+        if: ${{ github.event_name != 'pull_request' }}
+        run: terraform -chdir=lab-05/envs/${{ github.job }} apply -no-color -input=false -auto-approve
+        env: *tfvars
+
+      - id: out
+        run: echo "url=$(terraform -chdir=lab-05/envs/${{ github.job }} output -raw url)" >> "$GITHUB_OUTPUT"
+        if: ${{ github.event_name != 'pull_request' }}
+
+      - name: It answers, and it is these bytes
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          url="${{ steps.out.outputs.url }}"
+          want="${{ needs.resolve.outputs.image }}"; want="sha256:${want##*sha256:}"
+          for i in $(seq 1 24); do
+            if curl -fsS "$url/health" >/dev/null 2>&1; then break; fi
+            echo "waiting for $url/health ($i/24)"; sleep 5
+          done
+          curl -fsS "$url/health"
+          curl -fsS "$url/ready"; echo
+          curl -fsS "$url/version" | tee /dev/stderr | grep -q "$want"
+
+  prod:
+    needs: [resolve, integration]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+      deployments: write
+    environment:
+      name: prod
+      url: ${{ steps.out.outputs.url }}
+    steps: *deploy
