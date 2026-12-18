@@ -63,8 +63,13 @@ resource "docker_container" "db" {
   env = [
     "POSTGRES_DB=catshop",
     "POSTGRES_USER=catshop",
-    "POSTGRES_PASSWORD=${random_password.db.result}",
+    "POSTGRES_PASSWORD_FILE=/run/secrets/db_password",
   ]
+
+  upload {
+    file    = "/run/secrets/db_password"
+    content = random_password.db.result
+  }
 }
 
 # ONE resource, var.replicas copies.
@@ -85,14 +90,12 @@ resource "docker_container" "web" {
     content = <<-CONF
       server {
           listen 80;
-          location /health { return 200 "ok\n"; }
+          location ~ /health$ { return 200 "ok\n"; }
           location /whoami { return 200 "$hostname\n"; }
           location /       { return 200 "$hostname\n"; }
       }
     CONF
   }
-
-  depends_on = [docker_container.db]
 }
 
 # The only container with a `ports` block.
