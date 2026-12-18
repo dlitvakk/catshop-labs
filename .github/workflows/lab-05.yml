@@ -169,7 +169,14 @@ jobs:
             echo "waiting for $url/health ($i/24)"; sleep 5
           done
           curl -fsS "$url/health"
-          curl -fsS "$url/ready"; echo
+          ready=no
+          for i in $(seq 1 24); do
+            code=$(curl -s -o /tmp/ready.json -w '%{http_code}' "$url/ready" || true)
+            if [ "$code" = 200 ]; then ready=yes; break; fi
+            echo "/ready answered $code ($i/24): $(cat /tmp/ready.json 2>/dev/null)"; sleep 5
+          done
+          cat /tmp/ready.json; echo
+          [ "$ready" = yes ] || { echo "::error::$url/ready never answered 200"; exit 1; }
           curl -fsS "$url/version" | tee /dev/stderr | grep -q "$want"
 
   prod:
