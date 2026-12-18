@@ -19,4 +19,4 @@ Per job (the `publish` call and the QA stage, which are the critical path):
 Which cache did the work:
 - the pip cache cut `publish / test` by 14s (cache hit on the primary key);
 - the layer cache cut `publish / build` by 17s: the `Build` step is 3s with 47% of its steps cached and `pip install` marked CACHED;
-- the database image cache in the QA job did not help: `qa / qa` took 5s longer on the warm run.
+- the database image cache in the QA job did not help: `qa / qa` took 5s longer on the warm run (42s to 47s). A cache has to beat `docker pull` on a warm runner, and a ~70 MB postgres layer never will, so I deleted it. QA now pulls postgres through `docker compose up`.

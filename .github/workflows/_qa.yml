@@ -52,25 +52,6 @@ jobs:
           python-version: ${{ inputs.python-version }}
           working-directory: lab-03
 
-      # the database image is the same bytes every run; keep it as a tarball.
-      # the key hashes the compose file, so changing the image there changes the key
-      - name: Cache the database image
-        id: pg
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/postgres.tar
-          key: postgres-image-${{ runner.os }}-${{ hashFiles('lab-03/qa/compose.qa.yaml') }}
-
-      - name: Load the database image from the cache
-        if: steps.pg.outputs.cache-hit == 'true'
-        run: docker load -i "${{ runner.temp }}/postgres.tar"
-
-      - name: Pull and save the database image (cache miss)
-        if: steps.pg.outputs.cache-hit != 'true'
-        run: |
-          docker pull postgres:16-alpine
-          docker save -o "${{ runner.temp }}/postgres.tar" postgres:16-alpine
-
       - name: Pull the published image
         run: docker compose -f lab-03/qa/compose.qa.yaml pull app
 

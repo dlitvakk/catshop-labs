@@ -2,11 +2,11 @@
 
 ```yaml
 concurrency:
-  group: pipeline-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 ```
 
-The group is keyed on the ref, so each branch has its own queue and `lab-03` never waits for or cancels `main`. On `main`, the publishing path, `cancel-in-progress` is false and runs queue instead; on every other ref a newer push replaces the older run.
+The group is the workflow name plus the ref (not a hand-written prefix, so renaming the workflow or adding another one cannot make two pipelines share a queue), so each branch has its own queue and `lab-03` never waits for or cancels `main`. On `main`, the publishing path, `cancel-in-progress` is false and runs queue instead; on every other ref a newer push replaces the older run.
 
 | | run URL |
 |---|---|
