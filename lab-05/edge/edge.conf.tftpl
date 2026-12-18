@@ -1,0 +1,25 @@
+# Docker's embedded DNS. The upstream names below are VARIABLES, so nginx
+# resolves them per request and starts even when no environment exists yet.
+resolver 127.0.0.11 valid=5s;
+
+server {
+    listen 80;
+
+    # Caddy checks this before it routes anything to the space.
+    location = /health { return 200 "ok\n"; }
+
+%{ for env in environments ~}
+    location /${env}/ {
+        set $upstream_${env} ${name}-${env}-proxy;
+        # `proxy_pass` with a variable ignores the trailing-slash form, so the
+        # prefix is stripped here instead.
+        rewrite ^/${env}/(.*)$ /$1 break;
+        proxy_pass http://$upstream_${env};
+        proxy_set_header Host $host;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 2s;
+    }
+
+%{ endfor ~}
+}
