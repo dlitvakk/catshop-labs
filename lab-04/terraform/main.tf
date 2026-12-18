@@ -20,6 +20,10 @@ provider "docker" {
   host = var.docker_host
 }
 
+locals {
+  db_password_file = "/run/secrets/db_password"
+}
+
 # Generated, never typed into the file. It does end up in the state in
 # plaintext, which is why the state is a secret.
 resource "random_password" "db" {
@@ -63,11 +67,11 @@ resource "docker_container" "db" {
   env = [
     "POSTGRES_DB=catshop",
     "POSTGRES_USER=catshop",
-    "POSTGRES_PASSWORD_FILE=/run/secrets/db_password",
+    "POSTGRES_PASSWORD_FILE=${local.db_password_file}",
   ]
 
   upload {
-    file    = "/run/secrets/db_password"
+    file    = local.db_password_file
     content = random_password.db.result
   }
 }
