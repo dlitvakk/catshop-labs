@@ -8,6 +8,20 @@ server {
     # Caddy checks this before it routes anything to the space.
     location = /health { return 200 "ok\n"; }
 
+    # The scraper fetches this directly, over loopback, so its request has no
+    # X-Forwarded-For. Everything from the internet has been through Caddy, which
+    # appends to that header before it reaches this nginx, so it is always set
+    # there and cannot be removed from outside. Present = public = refused.
+    location ~ ^/(${join("|", environments)})/metrics(/.*)?$ {
+        if ($http_x_forwarded_for != "") {
+            return 403;
+        }
+        set $metrics_upstream ${name}-$1-proxy;
+        rewrite ^/[^/]+/(.*)$ /$1 break;
+        proxy_pass http://$metrics_upstream;
+        proxy_connect_timeout 2s;
+    }
+
 %{ for env in environments ~}
     location /${env}/ {
         set $upstream_${env} ${name}-${env}-proxy;

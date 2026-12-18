@@ -20,14 +20,49 @@ Do not change this file in lab 5. Lab 6 changes it, and that is lab 6.
 """
 import hashlib
 import json
+import logging
 import os
 import socket
+import sys
 import time
+import uuid
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, has_request_context, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from werkzeug.exceptions import HTTPException
 
 app = Flask(__name__)
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        line = {
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
+            "level": record.levelname.lower(),
+            "msg": record.getMessage(),
+            "request_id": g.request_id if has_request_context() and "request_id" in g else "-",
+        }
+        line.update(getattr(record, "fields", {}))
+        return json.dumps(line, separators=(",", ":"))
+
+
+_handler = logging.StreamHandler(sys.stdout)
+_handler.setFormatter(JsonFormatter())
+log = logging.getLogger("catshop")
+log.setLevel(logging.INFO)
+log.handlers[:] = [_handler]
+log.propagate = False
+logging.getLogger("werkzeug").setLevel(logging.ERROR)
+
+REQUESTS = Counter("app_requests_total", "Requests served", ["route", "status"])
+ERRORS = Counter("app_errors_total", "Responses with a 5xx status", ["route"])
+
+LATENCY = Histogram(
+    "app_request_seconds",
+    "Request duration in seconds",
+    ["route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 3.5, 5.0),
+)
 
 # ── what the environment decides ─────────────────────────────────────────────
 # The name of the environment. Deliberately NOT part of the configuration hash
@@ -118,12 +153,12 @@ def init_db():
                     "CREATE TABLE IF NOT EXISTS visits ("
                     "  id serial PRIMARY KEY, at timestamptz DEFAULT now())"
                 )
-            print(f"db ready after {attempt} attempt(s)", flush=True)
+            log.info("db ready", extra={"fields": {"attempts": attempt}})
             return True
         except Exception as exc:  # noqa: BLE001 — any driver error means "not yet"
-            print(f"db not ready ({attempt}/{DB_RETRIES}): {exc}", flush=True)
+            log.warning("db not ready", extra={"fields": {"attempt": attempt, "of": DB_RETRIES, "error": str(exc)[:200]}})
             time.sleep(1)
-    print("giving up on the database — /visits will answer 503", flush=True)
+    log.error("giving up on the database, /visits will answer 503")
     return False
 
 
@@ -140,8 +175,49 @@ def bump_file():
     COUNTER_FILE.write_text(str(n))
     return n
 
+def _route():
+    return request.url_rule.rule if request.url_rule else "unmatched"
+
+
+@app.before_request
+def start_request():
+    g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    g.started = time.perf_counter()
+    if request.path != "/metrics":
+        log.info("request", extra={"fields": {"method": request.method, "route": _route()}})
+
+
+@app.after_request
+def finish_request(response):
+    response.headers["X-Request-ID"] = g.request_id
+    if request.path == "/metrics":
+        return response  # the scrape itself is not traffic
+    route, seconds = _route(), time.perf_counter() - g.started
+    REQUESTS.labels(route, str(response.status_code)).inc()
+    LATENCY.labels(route).observe(seconds)
+    if response.status_code >= 500:
+        ERRORS.labels(route).inc()
+    log.info(
+        "response",
+        extra={"fields": {"route": route, "status": response.status_code, "ms": round(seconds * 1000, 1)}},
+    )
+    return response
+
+
+@app.errorhandler(Exception)
+def unhandled(exc):
+    if isinstance(exc, HTTPException):
+        return exc
+    log.error("unhandled exception", extra={"fields": {"type": type(exc).__name__, "error": str(exc)[:200]}})
+    return jsonify(error="internal error"), 500
+
 
 # ── routes ───────────────────────────────────────────────────────────────────
+@app.get("/metrics")
+def metrics():
+    return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
+
+
 @app.get("/health")
 def health():
     """Liveness. Says nothing about the database, on purpose."""
@@ -221,11 +297,16 @@ if __name__ == "__main__":
     if DATABASE_URL:
         init_db()
     port = int(os.environ.get("PORT", "8080"))
-    print(
-        f"catshop up on {port} env={APP_ENV} config={config_hash()} "
-        f"store={'postgres' if DATABASE_URL else COUNTER_FILE}",
-        flush=True,
+    log.info(
+        "catshop up",
+        extra={"fields": {"port": port, "env": APP_ENV, "config": config_hash(),
+                          "store": "postgres" if DATABASE_URL else str(COUNTER_FILE)}},
     )
     # Threaded, single process. One process is why a counter in memory is a
     # counter, which matters the moment lab 6 adds one.
+    # Flask prints " * Serving Flask app ..." on stdout before anything of ours,
+    # and that line is not JSON. Silence the banner so every line is.
+    import flask.cli
+
+    flask.cli.show_server_banner = lambda *args, **kwargs: None
     app.run(host="0.0.0.0", port=port, threaded=True)

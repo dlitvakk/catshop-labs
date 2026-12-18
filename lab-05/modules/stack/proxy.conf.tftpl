@@ -7,6 +7,21 @@ upstream app {
 server {
     listen 80;
 
+    # One route per copy, from the same list as the upstream above: a scrape
+    # target is a process, not a service, so each copy is asked for its own
+    # counters and never "whichever copy the balancer picked".
+%{ for i, b in backends ~}
+    location = /metrics/${i} {
+        proxy_pass http://${b}:8080/metrics;
+    }
+
+%{ endfor ~}
+    # Nothing else under /metrics: not the balanced route, and not a 200 from the
+    # catch-all below (that would parse as an empty, healthy scrape).
+    location /metrics {
+        return 404;
+    }
+
     location / {
         proxy_pass http://app;
         proxy_set_header Host $host;
